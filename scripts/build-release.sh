@@ -51,20 +51,32 @@ build_one() {
             ;;
         mipsel)
             target="mipsel-unknown-linux-musl"
-            cc="mipsel-linux-muslsf-gcc"
-            ar="mipsel-linux-muslsf-ar"
-            ranlib="mipsel-linux-muslsf-ranlib"
-            linker="mipsel-linux-muslsf-gcc"
+            if command -v mipsel-unknown-linux-muslsf-gcc >/dev/null 2>&1; then
+                cc="mipsel-unknown-linux-muslsf-gcc"
+                ar="mipsel-unknown-linux-muslsf-ar"
+                ranlib="mipsel-unknown-linux-muslsf-ranlib"
+            else
+                cc="mipsel-linux-muslsf-gcc"
+                ar="mipsel-linux-muslsf-ar"
+                ranlib="mipsel-linux-muslsf-ranlib"
+            fi
+            linker="$cc"
             qemu="qemu-mipsel-static"
             qemu_cpu="24Kc"
             is_mips=1
             ;;
         mips)
             target="mips-unknown-linux-musl"
-            cc="mips-linux-muslsf-gcc"
-            ar="mips-linux-muslsf-ar"
-            ranlib="mips-linux-muslsf-ranlib"
-            linker="mips-linux-muslsf-gcc"
+            if command -v mips-unknown-linux-muslsf-gcc >/dev/null 2>&1; then
+                cc="mips-unknown-linux-muslsf-gcc"
+                ar="mips-unknown-linux-muslsf-ar"
+                ranlib="mips-unknown-linux-muslsf-ranlib"
+            else
+                cc="mips-linux-muslsf-gcc"
+                ar="mips-linux-muslsf-ar"
+                ranlib="mips-linux-muslsf-ranlib"
+            fi
+            linker="$cc"
             qemu="qemu-mips-static"
             qemu_cpu="24Kc"
             is_mips=1

@@ -17,6 +17,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.0
@@ -58,6 +59,7 @@ jobs:
   build:
     needs: verify
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -85,11 +87,10 @@ jobs:
           - arch: mipsel
             target: mipsel-unknown-linux-musl
             opkg_arch: mipsel-3.4
-            pkgs: qemu-user-static perl make
+            pkgs: qemu-user-static perl make xz-utils
             tier3_nightly: nightly-2026-09-28
-            muslsf_url: https://musl.cc/mipsel-linux-muslsf-cross.tgz
-            muslsf_sha512: 0d42ee6f9d9fe844875d9031bdfe05cf4cb6e80c7d669452295d1b2d5e14e98a0b59aa4b06be4ac0567dfebdf4bf007fbd62ec29d4b7bf677461e132e54345a8
-            muslsf_dir: mipsel-linux-muslsf-cross
+            muslsf_url: https://github.com/cross-tools/musl-cross/releases/download/20261001/mipsel-unknown-linux-muslsf.tar.xz
+            muslsf_sha256: 93fcfc5e8d28096941df04c3c5bc56b653d8aa81f8634671f236e0f443a451b6
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain (Tier-2)
@@ -108,10 +109,11 @@ jobs:
         if: ${{ matrix.muslsf_url }}
         run: |
           mkdir -p /tmp/muslsf-tc
-          curl -fSL --retry 3 -o /tmp/muslsf-tc/toolchain.tgz "${{ matrix.muslsf_url }}"
-          echo "${{ matrix.muslsf_sha512 }}  /tmp/muslsf-tc/toolchain.tgz" | sha512sum -c -
-          tar -xzf /tmp/muslsf-tc/toolchain.tgz -C /tmp/muslsf-tc
-          echo "/tmp/muslsf-tc/${{ matrix.muslsf_dir }}/bin" >> "$GITHUB_PATH"
+          curl -fSL --connect-timeout 15 --max-time 120 --retry 3 \
+            -o /tmp/muslsf-tc/toolchain.tar.xz "${{ matrix.muslsf_url }}"
+          echo "${{ matrix.muslsf_sha256 }}  /tmp/muslsf-tc/toolchain.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/muslsf-tc/toolchain.tar.xz -C /tmp/muslsf-tc --strip-components=1
+          echo "/tmp/muslsf-tc/bin" >> "$GITHUB_PATH"
       - name: Build static musl bundle, check ELF/ABI, and smoke test
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
@@ -132,6 +134,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Download all artifacts
