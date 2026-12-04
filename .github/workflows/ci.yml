@@ -30,8 +30,14 @@ jobs:
         run: cargo check --locked --no-default-features --features tls-native --bin tg-re-proxy-rs
       - name: Shell syntax & ShellCheck
         run: |
-          for f in scripts/*.sh etc/init.d/S98tg-re-proxy-rs etc/ndm/netfilter.d/110-tg-re-proxy-rs.sh; do
+          for f in scripts/doctor.sh scripts/firewall.sh scripts/install.sh \
+                   scripts/uninstall.sh scripts/test-firewall-probe.sh \
+                   etc/init.d/S98tg-re-proxy-rs etc/ndm/netfilter.d/110-tg-re-proxy-rs.sh; do
             sh -n "$f"
+          done
+          for f in scripts/build-release.sh scripts/build-ipk.sh \
+                   scripts/test-netns.sh scripts/test-lifecycle.sh; do
+            bash -n "$f"
           done
           shellcheck -s sh -e SC2086,SC3043 \
             scripts/doctor.sh scripts/firewall.sh scripts/install.sh \

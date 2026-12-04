@@ -174,7 +174,9 @@ WAS_RUNNING=0
 rollback() {
     echo "WARN: installation failed; rolling back changes..." >&2
     if [ -f "${BACKUP_DIR}/had_bin" ]; then
-        cp -f "${BACKUP_DIR}/${NAME}" "$BIN_DST" 2>/dev/null && chmod 755 "$BIN_DST" || true
+        if cp -f "${BACKUP_DIR}/${NAME}" "$BIN_DST" 2>/dev/null; then
+            chmod 755 "$BIN_DST" || true
+        fi
     else
         rm -f "$BIN_DST"
     fi
@@ -184,12 +186,16 @@ rollback() {
         fi
     done
     if [ -f "${BACKUP_DIR}/S98${NAME}" ]; then
-        cp -f "${BACKUP_DIR}/S98${NAME}" "$INIT_DST" 2>/dev/null && chmod 755 "$INIT_DST" || true
+        if cp -f "${BACKUP_DIR}/S98${NAME}" "$INIT_DST" 2>/dev/null; then
+            chmod 755 "$INIT_DST" || true
+        fi
     elif [ ! -f "${BACKUP_DIR}/had_init" ]; then
         rm -f "$INIT_DST"
     fi
     if [ -f "${BACKUP_DIR}/110-${NAME}.sh" ]; then
-        cp -f "${BACKUP_DIR}/110-${NAME}.sh" "$HOOK_DST" 2>/dev/null && chmod 755 "$HOOK_DST" || true
+        if cp -f "${BACKUP_DIR}/110-${NAME}.sh" "$HOOK_DST" 2>/dev/null; then
+            chmod 755 "$HOOK_DST" || true
+        fi
     elif [ ! -f "${BACKUP_DIR}/had_hook" ]; then
         rm -f "$HOOK_DST"
     fi

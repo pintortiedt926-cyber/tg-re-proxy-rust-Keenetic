@@ -69,7 +69,11 @@ trim_log() {
             ''|*[!0-9]*) sz=0 ;;
         esac
         if [ "$sz" -gt "$MAX_LOG_BYTES" ]; then
-            tail -c "$((MAX_LOG_BYTES / 2))" "$LOGFILE" > "${LOGFILE}.tmp" 2>/dev/null && mv -f "${LOGFILE}.tmp" "$LOGFILE" || : > "$LOGFILE"
+            if tail -c "$((MAX_LOG_BYTES / 2))" "$LOGFILE" > "${LOGFILE}.tmp" 2>/dev/null; then
+                mv -f "${LOGFILE}.tmp" "$LOGFILE" || : > "$LOGFILE"
+            else
+                : > "$LOGFILE"
+            fi
         fi
     fi
 }

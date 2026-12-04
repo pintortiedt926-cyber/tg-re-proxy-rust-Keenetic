@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0-alpha.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt, clippy
+      - name: Install verification tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq iptables nftables shellcheck pkg-config libssl-dev python3-cryptography
+      - name: Format, Clippy, Tests & Doc-tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --all-targets
+          cargo test --locked --doc
+          cargo check --locked --no-default-features --features tls-native --bin tg-re-proxy-rs
+      - name: Shell syntax & ShellCheck
+        run: |
+          for f in scripts/doctor.sh scripts/firewall.sh scripts/install.sh \
+                   scripts/uninstall.sh scripts/test-firewall-probe.sh \
+                   etc/init.d/S98tg-re-proxy-rs etc/ndm/netfilter.d/110-tg-re-proxy-rs.sh; do
+            sh -n "$f"
+          done
+          for f in scripts/build-release.sh scripts/build-ipk.sh \
+                   scripts/test-netns.sh scripts/test-lifecycle.sh; do
+            bash -n "$f"
+          done
+          shellcheck -s sh -e SC2086,SC3043 \
+            scripts/doctor.sh scripts/firewall.sh scripts/install.sh \
+            scripts/uninstall.sh scripts/test-firewall-probe.sh \
+            etc/init.d/S98tg-re-proxy-rs etc/ndm/netfilter.d/110-tg-re-proxy-rs.sh
+      - name: Isolated netns & lifecycle tests
+        run: |
+          cargo build --locked --release --bin tg-re-proxy-rs
+          sudo bash scripts/test-netns.sh target/release/tg-re-proxy-rs
+          sudo bash scripts/test-lifecycle.sh target/release/tg-re-proxy-rs
+
+  build:
+    needs: verify
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+            opkg_arch: x64-3.2
+            pkgs: musl-tools
+          - arch: aarch64
+            target: aarch64-unknown-linux-musl
+            opkg_arch: aarch64-3.10
+            pkgs: gcc-aarch64-linux-gnu qemu-user-static
+          - arch: armv7hf
+            target: armv7-unknown-linux-musleabihf
+            opkg_arch: ""
+            pkgs: gcc-arm-linux-gnueabihf qemu-user-static
+          - arch: armv7sf
+            target: armv7-unknown-linux-musleabi
+            opkg_arch: armv7-3.2
+            pkgs: gcc-arm-linux-gnueabi qemu-user-static
+          - arch: armv5te
+            target: armv5te-unknown-linux-musleabi
+            opkg_arch: armv5-3.2
+            pkgs: gcc-arm-linux-gnueabi qemu-user-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross-compiler & QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ${{ matrix.pkgs }} file binutils
+      - name: Build static musl bundle, check ELF/ABI, and smoke test
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          CARGO_TARGET_DIR=target bash scripts/build-release.sh ${{ matrix.arch }}
+          if [ -n "${{ matrix.opkg_arch }}" ]; then
+            bash scripts/build-ipk.sh \
+              "target/${{ matrix.target }}/release/tg-re-proxy-rs" \
+              "${{ matrix.opkg_arch }}"
+          fi
+      - name: Upload built artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: release-assets
+      - name: Add helper scripts and combined SHA256SUMS.txt
+        run: |
+          cp scripts/doctor.sh scripts/test-firewall-probe.sh release-assets/
+          chmod 755 release-assets/doctor.sh release-assets/test-firewall-probe.sh
+          (
+            cd release-assets
+            sha256sum *.tar.gz *.ipk doctor.sh test-firewall-probe.sh | sort -k2 > SHA256SUMS.txt
+          )
+          ls -lh release-assets/
+      - name: Determine release metadata
+        id: meta
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          case "$TAG" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "tg-re-proxy-rs ${{ steps.meta.outputs.tag }}"
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          fail_on_unmatched_files: true
+          files: release-assets/*
+          body: |
+            ## tg-re-proxy-rs ${{ steps.meta.outputs.tag }}
+
+            > **Важно / Notice:** предварительная сборка для тестирования. Все статические `musl`-бинарники проверены на `x86_64` Linux (unit/property/wire-тесты, `ip netns`, `lifecycle`, аудит ELF/ABI и запуск под QEMU). **Проверка на физическом роутере Keenetic ещё не выполнялась (`NOT TESTED`).**
+
+            ### Как выбрать файл
+            1. Скачайте `doctor.sh` и запустите на роутере в shell Entware (`sh doctor.sh`), чтобы узнать точный ABI (`opkg print-architecture`).
+            2. Выберите архив `.tar.gz` или пакет `.ipk` для вашей архитектуры:
+               - **ARM64** (`aarch64-3.10`): `tg-re-proxy-rs-aarch64.tar.gz` / `*_aarch64-3.10.ipk`
+               - **ARMv7 soft-float** (`armv7-3.2`, стандартный Entware): `tg-re-proxy-rs-armv7sf.tar.gz` / `*_armv7-3.2.ipk`
+               - **ARMv7 hard-float** (`armv7hf`): `tg-re-proxy-rs-armv7hf.tar.gz`
+               - **ARMv5TE soft-float** (`armv5-3.2`): `tg-re-proxy-rs-armv5te.tar.gz` / `*_armv5-3.2.ipk`
+               - **x86_64** (`x64-3.2`): `tg-re-proxy-rs-x86_64.tar.gz` / `*_x64-3.2.ipk`
+               - **MIPS32 (`mipsel`/`mips`)**: в этот релиз пока не включены (`NOT BUILT / NOT TESTED`, см. `docs/COMPATIBILITY.md`).
+            3. Проверьте контрольную сумму по `SHA256SUMS.txt` и начните с пилотной проверки на одном устройстве (`TEST_CLIENT_IPS` в `/opt/etc/tg-re-proxy-rs/config.env`).
+
+            Подробная инструкция: [README.md](https://github.com/pintortiedt926-cyber/tg-re-proxy-rust-Keenetic/blob/main/README.md) | [English](https://github.com/pintortiedt926-cyber/tg-re-proxy-rust-Keenetic/blob/main/README.en.md).

@@ -2,11 +2,11 @@
 
 [Русский](README.md) | **English**
 
-Transparent MTProto transport proxy for Telegram written in **100% Safe Rust** (`#![forbid(unsafe_code)]`) for **KeeneticOS + Entware** (and other Linux gateways).
+Transparent MTProto transport proxy for Telegram written in **Rust** for **KeeneticOS + Entware** (and other Linux gateways).
 
 Port of [`TuRaKeT/tg-re-proxy`](https://github.com/TuRaKeT/tg-re-proxy) (`e3ec333006d64be9bb0d018479b1f44439fcc6ac`, MIT), originally based on [`Flowseal/tg-ws-proxy`](https://github.com/Flowseal/tg-ws-proxy) (`3fc8b9ee984fc36f52d59b2323735dc8d681864d`, MIT).
 
-> **Verification status:** unit, property, wire TLS/WS/H2 tests, differential parity against Python (`100/100` seeds), isolated `ip netns` tests (`iptables`/`ip6tables`/`nftables`, `NFQWS2` preservation), lifecycle/watchdog tests, and 5 static `musl` cross-builds (verified under QEMU) passed on `x86_64` Linux. **Physical Keenetic router testing has not been performed yet (`NOT TESTED`) — do not treat as production-ready without hardware verification.**
+> **Verification status:** automated tests, differential parity against Python (`100/100`), isolated network-namespace tests (`iptables`/`ip6tables`/`nftables`, `NFQWS2` preservation), lifecycle/watchdog tests, and 5 static `musl` cross-builds (verified under QEMU) passed on `x86_64` Linux. **Physical Keenetic router testing has not been performed yet (`NOT TESTED`) — do not treat as production-ready without hardware verification.**
 
 ## How It Works
 
@@ -30,7 +30,8 @@ tg-re-proxy-rs (SO_ORIGINAL_DST / IP6T_SO_ORIGINAL_DST + Obfuscated2 parse)
 ## Privacy and Security
 
 - **No** web UI, analytics, runtime telemetry, session counters, or auto-updater.
-- **No** client IP logging (`peer_addr()` is disallowed by `tests/privacy.rs`), payloads, keys, secrets, URLs, or connection history.
+- **No** client IP logging (client addresses are never read or stored), payloads, keys, secrets, URLs, or connection history.
+- Written without `unsafe` Rust blocks in the crate itself.
 - **Strict TLS verification:** certificate chain and hostname checks are always enforced. Upstream's unverified SNI fronting (`check_hostname=False`) has been removed.
 - **Strict opt-in for third-party relays:**
   - built-in list of 20 public CF proxy domains is **disabled by default** (`TG_RE_PROXY_ALLOW_BUILTIN_CF=0`); supply your own domains (`TG_RE_PROXY_CFPROXY_DOMAINS`), personal CF Worker (`TG_RE_PROXY_CF_WORKER`), or opt in explicitly;
@@ -74,7 +75,7 @@ sh scripts/test-firewall-probe.sh --confirm
 
 ## Step 2. Installation on Keenetic (Entware)
 
-Python, Node.js, Docker, systemd, and compilers are **not** required on the router. The release binary is statically linked against `musl` and bundles Mozilla root CAs (`webpki-roots`), while also loading `/opt/etc/ssl/certs/ca-certificates.crt` when `ca-bundle` is installed.
+Prebuilt bundles (`.tar.gz`, `.ipk`, `SHA256SUMS.txt`, and `doctor.sh`) are published on the [Releases](https://github.com/pintortiedt926-cyber/tg-re-proxy-rust-Keenetic/releases) page. Python, Node.js, Docker, systemd, and compilers are **not** required on the router. The release binary is statically linked against `musl` and bundles Mozilla root CAs (`webpki-roots`), while also loading `/opt/etc/ssl/certs/ca-certificates.crt` when `ca-bundle` is installed.
 
 ### Option A: `.tar.gz` bundle (recommended for initial testing)
 
