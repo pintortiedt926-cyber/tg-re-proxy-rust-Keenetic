@@ -43,12 +43,16 @@ tg-re-proxy-rs (SO_ORIGINAL_DST / IP6T_SO_ORIGINAL_DST + Obfuscated2 parse)
 
 Compared against Python `tg-re-proxy` (`e3ec333`) on the same `x86_64` Linux host under an identical 8-client × 4 MiB (`64 MiB` duplex) local WebSocket relay workload inside an isolated `netns`:
 
-- **Idle RSS:** `38.78 MiB` (Python) → **`1.69 MiB`** (Rust static `musl`, `23×` smaller)
-- **Peak RSS (8 concurrent clients):** `46.65 MiB` → **`2.63 MiB`** (`18×` smaller), returns to `1.98 MiB` post-burst
-- **Daemon CPU time:** `100.0 ms` → **`30.0 ms`** (`3.3×` lower)
-- **Average handshake + first-packet RTT:** `22.16 ms` → **`6.09 ms`** (`3.6×` lower)
-- **File descriptors before/after:** `10 → 10` (`0` leaks)
-- **Protocol kernel (4000 × 16 KiB duplex AES-256-CTR + `MsgSplitter`):** `69.98 ms` (`1786.6 MiB/s`) → **`36.03 ms` (`3470.6 MiB/s`)**, `1.94×` faster than Python `cryptography` (OpenSSL)
+| Metric | Python `tg-re-proxy` | Rust `tg-re-proxy-rs` (static `musl`) | Comparison |
+|---|---:|---:|---|
+| Idle RSS | `38.78 MiB` | **`1.69 MiB`** | **23×** smaller |
+| Peak RSS (8 concurrent clients) | `46.65 MiB` | **`2.63 MiB`** | **18×** smaller |
+| Post-burst RSS | `45.46 MiB` | **`1.98 MiB`** | **23×** smaller |
+| Daemon CPU time | `100.0 ms` | **`30.0 ms`** | **3.3×** lower |
+| Average RTT (handshake + 1st packet) | `22.16 ms` | **`6.09 ms`** | **3.6×** lower |
+| Relay throughput | `396.02 MiB/s` | **`546.12 MiB/s`** | **1.38×** higher |
+| File descriptors (before → after) | `7 → 7` | **`10 → 10`** | `0` leaks |
+| Protocol kernel (`4000 × 16 KiB` duplex AES-256-CTR + `MsgSplitter`) | `69.98 ms` (`1786.6 MiB/s`) | **`36.03 ms` (`3470.6 MiB/s`)** | **1.94×** faster |
 
 See [docs/MIGRATION_REPORT.md](docs/MIGRATION_REPORT.md) for the full table and methodology, and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for target ABIs (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`, `mipsel`; big-endian `mips` is currently `NOT BUILT / NOT TESTED`).
 

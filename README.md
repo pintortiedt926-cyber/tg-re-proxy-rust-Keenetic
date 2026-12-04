@@ -43,12 +43,16 @@ tg-re-proxy-rs (SO_ORIGINAL_DST / IP6T_SO_ORIGINAL_DST + разбор Obfuscated
 
 Сравнение с Python `tg-re-proxy` (`e3ec333`) на одном стенде `x86_64` Linux при одинаковой нагрузке `8 клиентов × 4 MiB` (`64 MiB` duplex) через локальный WebSocket relay в изолированном `netns`:
 
-- **Idle RSS:** `38.78 MiB` (Python) → **`1.69 MiB`** (Rust static `musl`, в `23×` меньше)
-- **Peak RSS (8 параллельных клиентов):** `46.65 MiB` → **`2.63 MiB`** (в `18×` меньше), после спада нагрузки `1.98 MiB`
-- **CPU-время демона:** `100.0 ms` → **`30.0 ms`** (в `3.3×` меньше)
-- **Средний RTT handshake + 1-й пакет:** `22.16 ms` → **`6.09 ms`** (в `3.6×` ниже)
-- **Файловые дескрипторы до / после:** `10 → 10` (`0` утечек)
-- **Ядро протокола (4000 × 16 KiB duplex AES-256-CTR + `MsgSplitter`):** `69.98 ms` (`1786.6 MiB/s`) → **`36.03 ms` (`3470.6 MiB/s`)**, в `1.94×` быстрее Python `cryptography` (OpenSSL)
+| Показатель | Python `tg-re-proxy` | Rust `tg-re-proxy-rs` (static `musl`) | Разница |
+|---|---:|---:|---|
+| Idle RSS | `38.78 MiB` | **`1.69 MiB`** | в **23×** меньше |
+| Peak RSS (8 параллельных клиентов) | `46.65 MiB` | **`2.63 MiB`** | в **18×** меньше |
+| RSS после спада нагрузки | `45.46 MiB` | **`1.98 MiB`** | в **23×** меньше |
+| CPU-время демона | `100.0 ms` | **`30.0 ms`** | в **3.3×** меньше |
+| Средний RTT (handshake + 1-й пакет) | `22.16 ms` | **`6.09 ms`** | в **3.6×** ниже |
+| Пропускная способность (relay) | `396.02 MiB/s` | **`546.12 MiB/s`** | в **1.38×** выше |
+| Файловые дескрипторы (до → после) | `7 → 7` | **`10 → 10`** | `0` утечек |
+| Ядро протокола (`4000 × 16 KiB` duplex AES-256-CTR + `MsgSplitter`) | `69.98 ms` (`1786.6 MiB/s`) | **`36.03 ms` (`3470.6 MiB/s`)** | в **1.94×** быстрее |
 
 Подробные таблицы — в [docs/MIGRATION_REPORT.md](docs/MIGRATION_REPORT.md), матрица архитектур (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`, `mipsel`; `mips` big-endian — `NOT BUILT / NOT TESTED`) — в [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
