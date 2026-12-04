@@ -25,5 +25,12 @@ are licensed under the MIT License:
    - License: MIT (`Copyright (c) 2026 nfqws`)
 
 Rust crate dependencies and their exact locked versions are recorded in `Cargo.lock`.
+Static `mipsel` binaries built with `--no-default-features --features vendored-tls`
+additionally bundle:
+- **OpenSSL** (via `openssl-src`, Apache-2.0 License)
+- **Mozilla Root Certificates** (via `webpki-root-certs`, CDLA-Permissive-2.0 License)
+- **musl libc** (MIT License) and **GCC target runtime (`libgcc` / `libgcc_eh`)**
+  (GPL-3.0-or-later WITH GCC-exception-3.1)
+
 When distributing release binaries, include this notice alongside `LICENSE` and
 dependency license texts extracted from `cargo metadata --locked`.

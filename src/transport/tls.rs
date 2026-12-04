@@ -274,14 +274,51 @@ fn build_tls_context(ca_file: Option<&Path>) -> io::Result<TlsContext> {
     let build = |alpn: &[&str]| -> io::Result<tokio_native_tls::TlsConnector> {
         let mut builder = native_tls::TlsConnector::builder();
         builder.request_alpns(alpn);
+        // Always disable OpenSSL's compile-time default CA paths so static
+        // MIPS32 binaries do not fail startup when /etc/ssl or SSL_CERT_FILE
+        // is missing on KeeneticOS; instead load explicit --ca-file or bundled
+        // Mozilla root CAs + Entware's ca-bundle (exact parity with rustls).
+        builder.disable_built_in_roots(true);
+        let mut added = 0usize;
         if let Some(path) = ca_file {
-            builder.disable_built_in_roots(true);
             let pem = std::fs::read(path)?;
-            for block in split_pem_certs(&pem) {
+            let blocks = split_pem_certs(&pem);
+            if blocks.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "CA bundle contains no valid PEM certificates",
+                ));
+            }
+            for block in blocks {
                 let cert = native_tls::Certificate::from_pem(&block)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
                 builder.add_root_certificate(cert);
+                added += 1;
             }
+        } else {
+            for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+                if let Ok(cert) = native_tls::Certificate::from_der(der.as_ref()) {
+                    builder.add_root_certificate(cert);
+                    added += 1;
+                }
+            }
+            let entware = Path::new(ENTWARE_CA_BUNDLE);
+            if entware.is_file() {
+                if let Ok(pem) = std::fs::read(entware) {
+                    for block in split_pem_certs(&pem) {
+                        if let Ok(cert) = native_tls::Certificate::from_pem(&block) {
+                            builder.add_root_certificate(cert);
+                            added += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if added == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "failed to load any root CA certificate",
+            ));
         }
         let connector = builder.build().map_err(io::Error::other)?;
         Ok(tokio_native_tls::TlsConnector::from(connector))
@@ -306,8 +343,19 @@ fn split_pem_certs(pem: &[u8]) -> Vec<Vec<u8>> {
             break;
         };
         let block_end = stop + end.len();
-        out.push(rest[..block_end].as_bytes().to_vec());
+        out.push(rest.as_bytes()[..block_end].to_vec());
         rest = &rest[block_end..];
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_tls_context_loads_bundled_roots() {
+        let ctx = TlsContext::new(None);
+        assert!(ctx.is_ok(), "default TLS context failed: {:?}", ctx.err());
+    }
 }

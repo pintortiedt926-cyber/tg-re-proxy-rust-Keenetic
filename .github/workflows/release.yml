@@ -32,7 +32,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --all-targets
           cargo test --locked --doc
-          cargo check --locked --no-default-features --features tls-native --bin tg-re-proxy-rs
+          cargo clippy --locked --no-default-features --features tls-native --bin tg-re-proxy-rs -- -D warnings
+          cargo test --locked --no-default-features --features tls-native --lib
       - name: Shell syntax & ShellCheck
         run: |
           for f in scripts/doctor.sh scripts/firewall.sh scripts/install.sh \
@@ -81,23 +82,44 @@ jobs:
             target: armv5te-unknown-linux-musleabi
             opkg_arch: armv5-3.2
             pkgs: gcc-arm-linux-gnueabi qemu-user-static
+          - arch: mipsel
+            target: mipsel-unknown-linux-musl
+            opkg_arch: mipsel-3.4
+            pkgs: qemu-user-static perl make
+            tier3_nightly: nightly-2026-09-28
+            muslsf_url: https://musl.cc/mipsel-linux-muslsf-cross.tgz
+            muslsf_sha512: 0d42ee6f9d9fe844875d9031bdfe05cf4cb6e80c7d669452295d1b2d5e14e98a0b59aa4b06be4ac0567dfebdf4bf007fbd62ec29d4b7bf677461e132e54345a8
+            muslsf_dir: mipsel-linux-muslsf-cross
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Install Rust toolchain (Tier-2)
+        if: ${{ !matrix.tier3_nightly }}
+        uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: ${{ matrix.target }}
+      - name: Install Rust nightly + rust-src (Tier-3 MIPS32)
+        if: ${{ matrix.tier3_nightly }}
+        run: rustup toolchain install "${{ matrix.tier3_nightly }}" --profile minimal --component rust-src
       - name: Install cross-compiler & QEMU
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ${{ matrix.pkgs }} file binutils
+      - name: Install pinned soft-float musl cross-compiler (MIPS32)
+        if: ${{ matrix.muslsf_url }}
+        run: |
+          mkdir -p /tmp/muslsf-tc
+          curl -fSL --retry 3 -o /tmp/muslsf-tc/toolchain.tgz "${{ matrix.muslsf_url }}"
+          echo "${{ matrix.muslsf_sha512 }}  /tmp/muslsf-tc/toolchain.tgz" | sha512sum -c -
+          tar -xzf /tmp/muslsf-tc/toolchain.tgz -C /tmp/muslsf-tc
+          echo "/tmp/muslsf-tc/${{ matrix.muslsf_dir }}/bin" >> "$GITHUB_PATH"
       - name: Build static musl bundle, check ELF/ABI, and smoke test
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          CARGO_TARGET_DIR=target bash scripts/build-release.sh ${{ matrix.arch }}
+          CARGO_TARGET_DIR=/tmp/tgre-target bash scripts/build-release.sh ${{ matrix.arch }}
           if [ -n "${{ matrix.opkg_arch }}" ]; then
             bash scripts/build-ipk.sh \
-              "target/${{ matrix.target }}/release/tg-re-proxy-rs" \
+              "/tmp/tgre-target/${{ matrix.target }}/release/tg-re-proxy-rs" \
               "${{ matrix.opkg_arch }}"
           fi
       - name: Upload built artifacts
@@ -152,12 +174,13 @@ jobs:
             ### Как выбрать файл
             1. Скачайте `doctor.sh` и запустите на роутере в shell Entware (`sh doctor.sh`), чтобы узнать точный ABI (`opkg print-architecture`).
             2. Выберите архив `.tar.gz` или пакет `.ipk` для вашей архитектуры:
-               - **ARM64** (`aarch64-3.10`): `tg-re-proxy-rs-aarch64.tar.gz` / `*_aarch64-3.10.ipk`
+               - **MIPS32 LE soft-float** (`mipsel-3.4`, например Hero 4G KN-2310 / Hero 4G+ KN-2311 и другие MT7621): `tg-re-proxy-rs-mipsel.tar.gz` / `*_mipsel-3.4.ipk` (OpenSSL + встроенные корневые CA Mozilla)
+               - **ARM64** (`aarch64-3.10`, например Hopper 4G+ KN-2312, Hero KN-1012): `tg-re-proxy-rs-aarch64.tar.gz` / `*_aarch64-3.10.ipk`
                - **ARMv7 soft-float** (`armv7-3.2`, стандартный Entware): `tg-re-proxy-rs-armv7sf.tar.gz` / `*_armv7-3.2.ipk`
                - **ARMv7 hard-float** (`armv7hf`): `tg-re-proxy-rs-armv7hf.tar.gz`
                - **ARMv5TE soft-float** (`armv5-3.2`): `tg-re-proxy-rs-armv5te.tar.gz` / `*_armv5-3.2.ipk`
                - **x86_64** (`x64-3.2`): `tg-re-proxy-rs-x86_64.tar.gz` / `*_x64-3.2.ipk`
-               - **MIPS32 (`mipsel`/`mips`)**: в этот релиз пока не включены (`NOT BUILT / NOT TESTED`, см. `docs/COMPATIBILITY.md`).
+               - **MIPS32 BE (`mips-3.4`)**: в этот релиз пока не включена (`NOT BUILT / NOT TESTED`, см. `docs/COMPATIBILITY.md`).
             3. Проверьте контрольную сумму по `SHA256SUMS.txt` и начните с пилотной проверки на одном устройстве (`TEST_CLIENT_IPS` в `/opt/etc/tg-re-proxy-rs/config.env`).
 
             Подробная инструкция: [README.md](https://github.com/pintortiedt926-cyber/tg-re-proxy-rust-Keenetic/blob/main/README.md) | [English](https://github.com/pintortiedt926-cyber/tg-re-proxy-rust-Keenetic/blob/main/README.en.md).

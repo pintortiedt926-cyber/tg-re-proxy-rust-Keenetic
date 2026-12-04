@@ -6,7 +6,7 @@ Transparent MTProto transport proxy for Telegram written in **Rust** for **Keene
 
 Port of [`TuRaKeT/tg-re-proxy`](https://github.com/TuRaKeT/tg-re-proxy) (`e3ec333006d64be9bb0d018479b1f44439fcc6ac`, MIT), originally based on [`Flowseal/tg-ws-proxy`](https://github.com/Flowseal/tg-ws-proxy) (`3fc8b9ee984fc36f52d59b2323735dc8d681864d`, MIT).
 
-> **Verification status:** automated tests, differential parity against Python (`100/100`), isolated network-namespace tests (`iptables`/`ip6tables`/`nftables`, `NFQWS2` preservation), lifecycle/watchdog tests, and 5 static `musl` cross-builds (verified under QEMU) passed on `x86_64` Linux. **Physical Keenetic router testing has not been performed yet (`NOT TESTED`) — do not treat as production-ready without hardware verification.**
+> **Verification status:** automated tests, differential parity against Python (`100/100`), isolated network-namespace tests (`iptables`/`ip6tables`/`nftables`, `NFQWS2` preservation), lifecycle/watchdog tests, and 6 static `musl` cross-builds (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`, `mipsel`, verified under QEMU) passed on `x86_64` Linux. **Physical Keenetic router testing has not been performed yet (`NOT TESTED`) — do not treat as production-ready without hardware verification.**
 
 ## How It Works
 
@@ -50,7 +50,7 @@ Compared against Python `tg-re-proxy` (`e3ec333`) on the same `x86_64` Linux hos
 - **File descriptors before/after:** `10 → 10` (`0` leaks)
 - **Protocol kernel (4000 × 16 KiB duplex AES-256-CTR + `MsgSplitter`):** `69.98 ms` (`1786.6 MiB/s`) → **`36.03 ms` (`3470.6 MiB/s`)**, `1.94×` faster than Python `cryptography` (OpenSSL)
 
-See [docs/MIGRATION_REPORT.md](docs/MIGRATION_REPORT.md) for the full table and methodology, and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for target ABIs (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`; MIPS32 `mipsel`/`mips` are Tier 3 and currently `NOT BUILT / NOT TESTED`).
+See [docs/MIGRATION_REPORT.md](docs/MIGRATION_REPORT.md) for the full table and methodology, and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for target ABIs (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`, `mipsel`; big-endian `mips` is currently `NOT BUILT / NOT TESTED`).
 
 ## Step 1. Router Diagnostics (Read-Only)
 

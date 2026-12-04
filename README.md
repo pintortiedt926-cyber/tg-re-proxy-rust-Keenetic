@@ -6,7 +6,7 @@
 
 Порт [`TuRaKeT/tg-re-proxy`](https://github.com/TuRaKeT/tg-re-proxy) (`e3ec333006d64be9bb0d018479b1f44439fcc6ac`, MIT), основанного на [`Flowseal/tg-ws-proxy`](https://github.com/Flowseal/tg-ws-proxy) (`3fc8b9ee984fc36f52d59b2323735dc8d681864d`, MIT).
 
-> **Статус проверки:** автоматические тесты, проверка совместимости с Python (`100/100`), изолированные сетевые тесты (`iptables`/`ip6tables`/`nftables`, сохранность `NFQWS2`), проверка запуска/остановки/watchdog и 5 статических `musl`-сборок (с проверкой под QEMU) пройдены на `x86_64` Linux. **Проверка на физическом роутере Keenetic ещё не выполнялась (`NOT TESTED`) — не считать готовым к production без аппаратного теста.**
+> **Статус проверки:** автоматические тесты, проверка совместимости с Python (`100/100`), изолированные сетевые тесты (`iptables`/`ip6tables`/`nftables`, сохранность `NFQWS2`), проверка запуска/остановки/watchdog и 6 статических `musl`-сборок (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`, `mipsel` с проверкой под QEMU) пройдены на `x86_64` Linux. **Проверка на физическом роутере Keenetic ещё не выполнялась (`NOT TESTED`) — не считать готовым к production без аппаратного теста.**
 
 ## Как это работает
 
@@ -50,7 +50,7 @@ tg-re-proxy-rs (SO_ORIGINAL_DST / IP6T_SO_ORIGINAL_DST + разбор Obfuscated
 - **Файловые дескрипторы до / после:** `10 → 10` (`0` утечек)
 - **Ядро протокола (4000 × 16 KiB duplex AES-256-CTR + `MsgSplitter`):** `69.98 ms` (`1786.6 MiB/s`) → **`36.03 ms` (`3470.6 MiB/s`)**, в `1.94×` быстрее Python `cryptography` (OpenSSL)
 
-Подробные таблицы — в [docs/MIGRATION_REPORT.md](docs/MIGRATION_REPORT.md), матрица архитектур (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`; MIPS32 `mipsel`/`mips` — Tier 3, `NOT BUILT / NOT TESTED`) — в [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Подробные таблицы — в [docs/MIGRATION_REPORT.md](docs/MIGRATION_REPORT.md), матрица архитектур (`x86_64`, `aarch64`, `armv7hf`, `armv7sf`, `armv5te`, `mipsel`; `mips` big-endian — `NOT BUILT / NOT TESTED`) — в [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Шаг 1. Диагностика роутера (read-only)
 

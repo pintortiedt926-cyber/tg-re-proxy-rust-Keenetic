@@ -11,8 +11,8 @@
 | **ARMv7 HF** | `armv7-unknown-linux-musleabihf` | `armv7hf` (редко на Entware) | LE / hard (`0x5000400`) | `rustls` (`ring`) | `2,100,116 B` / `2.00 MiB` (`1.42 MiB`) | `1.09 MiB` | по запросу | **PASS** (static, 0 `NEEDED`, `qemu-arm-static`) | **NOT TESTED** |
 | **ARMv7 SF** | `armv7-unknown-linux-musleabi` | `armv7-3.2` / `armv7sf` | LE / soft (`0x5000200`) | `rustls` (`ring`) | `2,169,740 B` / `2.07 MiB` (`1.46 MiB`) | `1.10 MiB` | `1.09 MiB` | **PASS** (static, 0 `NEEDED`, `qemu-arm-static`) | **NOT TESTED** |
 | **ARMv5TE SF** | `armv5te-unknown-linux-musleabi` | `armv5-3.2` | LE / soft (`0x5000200`) | `rustls` (`ring`) | `2,210,716 B` / `2.11 MiB` (`1.49 MiB`) | `1.12 MiB` | `1.12 MiB` | **PASS** (static, 0 `NEEDED`, `qemu-arm-static -cpu arm926`) | **NOT TESTED** |
-| **MIPS32r2 LE** | `mipsel-unknown-linux-musl` | `mipsel-3.4` | LE / soft | `tls-native` / `vendored-tls` (OpenSSL) | — | — | — | **NOT BUILT / NOT TESTED** (Tier-3, см. раздел 3) | **NOT TESTED** |
-| **MIPS32r2 BE** | `mips-unknown-linux-musl` | `mips-3.4` | BE / soft | `tls-native` / `vendored-tls` (OpenSSL) | — | — | — | **NOT BUILT / NOT TESTED** (Tier-3, см. раздел 3) | **NOT TESTED** |
+| **MIPS32r2 LE** | `mipsel-unknown-linux-musl` | `mipsel-3.4` | LE / soft (`mips32r2`, `o32`) | `vendored-tls` (OpenSSL + `webpki-root-certs`) | `5,585,160 B` / `5.33 MiB` | `2.33 MiB` | `2.32 MiB` | **PASS** (static, 0 `NEEDED`, `FP ABI: Soft float`, `qemu-mipsel-static -cpu 24Kc` + live TLS bind) | **NOT TESTED** |
+| **MIPS32r2 BE** | `mips-unknown-linux-musl` | `mips-3.4` | BE / soft | `tls-native` / `vendored-tls` (OpenSSL + `webpki-root-certs`) | — | — | — | **NOT BUILT / NOT TESTED** (Tier-3, см. раздел 3) | **NOT TESTED** |
 
 > **Важно:** QEMU user-mode (`--version` и `--check-config`) проверяет старт ELF, отсутствие нелегальных инструкций и парсер конфигурации, но **не** заменяет проверку `SO_ORIGINAL_DST`, Netfilter и реального трафика на физическом Keenetic.
 
@@ -30,17 +30,12 @@
 В стабильном `rustc 1.99.0` цели `mipsel-unknown-linux-musl` и `mips-unknown-linux-musl` относятся к **Tier 3**:
 1. **`rust-std` не поставляется через `rustup target add`** — требуется `nightly` + компонент `rust-src` и сборка std (`-Z build-std=std,panic_abort`).
 2. **Атомарные 64-битные операции (`AtomicU64`):** MIPS32 (как и ARMv5TE) не имеет аппаратных 64-битных атомиков. В ходе проверки сборки `armv5te-unknown-linux-musleabi` все использования `AtomicU64` в `src/` были **удалены** (заменены на `u64` под уже удерживаемым `Mutex`). Подтверждено отсутствием `Atomic(U|I)64` в `src/` и успешной сборкой `armv5te`.
-3. **TLS/crypto backend:** крейт `ring` не поддерживает 32-битный MIPS. Для этого в `tg-re-proxy-rs` реализован и проверен (`cargo check --no-default-features --features tls-native`) альтернативный backend `tls-native` / `vendored-tls` (OpenSSL через `native-tls` + `tokio-native-tls` с ALPN `h2`).
-4. **MIPS32r1 не поддерживается** — минимальная ISA для musl toolchain обычно `MIPS32r2` soft-float (`24Kc` и новее).
-5. **Воспроизводимая команда сборки (при наличии Docker + `cross` + `Cross.toml`):**
-   ```sh
-   RUSTFLAGS='-C target-feature=+crt-static -C link-self-contained=no -C link-arg=-lgcc' \
-   QEMU_CPU=24Kc \
-   cross +nightly build --locked --release \
-     --no-default-features --features vendored-tls \
-     --target mipsel-unknown-linux-musl
-   ```
-   На данный момент артефакты `mipsel`/`mips` **отмечены как `NOT BUILT / NOT TESTED`**. Если вывод `scripts/doctor.sh` покажет MIPS-модель Keenetic, сборку необходимо выполнить через Docker/`cross` или `mipsel-linux-muslsf-gcc` и проверить ELF + QEMU (`-cpu 24Kc`) перед установкой на роутер.
+3. **TLS/crypto backend:** крейт `ring` не поддерживает 32-битный MIPS. Для этого в `tg-re-proxy-rs` используется альтернативный backend `vendored-tls` (`native-tls` + статический OpenSSL 3.x + встроенные корневые сертификаты Mozilla из `webpki-root-certs` + подхват `/opt/etc/ssl/certs/ca-certificates.crt`, с ALPN `h2`). Системные пути OpenSSL отключены (`disable_built_in_roots(true)`), чтобы бинарник не падал при отсутствии `/etc/ssl/certs` на роутере.
+4. **MIPS32r1 не поддерживается** — минимальная ISA для сборки `MIPS32r2` soft-float (`24Kc`, `MT7621A` и новее).
+5. **Воспроизводимая сборка (без Docker):**
+   `scripts/build-release.sh mipsel` (используется и в `.github/workflows/release.yml`) собирает статический `mipsel-unknown-linux-musl` с закреплённым `nightly-2026-09-28` (`rust-src`), soft-float тулчейном `mipsel-linux-muslsf-gcc` (проверка SHA-512), автоматической проверкой `FP ABI: Soft float`, отсутствия `PT_INTERP`/`NEEDED` и запуском под `qemu-mipsel-static -cpu 24Kc` (включая старт listener и инициализацию встроенного CA-хранилища).
+   - **`mipsel` (`mipsel-3.4`, например Keenetic Hero 4G KN-2310 / Hero 4G+ KN-2311 и другие MT7621):** собран и проверен под QEMU (`NOT TESTED` на физическом роутере).
+   - **`mips` (big-endian, `mips-3.4`):** пока **`NOT BUILT / NOT TESTED`**; поддерживается в `scripts/build-release.sh mips` при наличии `mips-linux-muslsf-gcc` и `qemu-mips-static`.
 
 ## 4. Реалистичный бюджет RAM по объёму памяти роутера
 

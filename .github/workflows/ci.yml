@@ -27,7 +27,9 @@ jobs:
       - name: Doc tests
         run: cargo test --locked --doc
       - name: Verify optional native-tls (OpenSSL) backend
-        run: cargo check --locked --no-default-features --features tls-native --bin tg-re-proxy-rs
+        run: |
+          cargo clippy --locked --no-default-features --features tls-native --bin tg-re-proxy-rs -- -D warnings
+          cargo test --locked --no-default-features --features tls-native --lib
       - name: Shell syntax & ShellCheck
         run: |
           for f in scripts/doctor.sh scripts/firewall.sh scripts/install.sh \
