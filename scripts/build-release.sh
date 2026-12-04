@@ -98,8 +98,12 @@ build_one() {
     local cc_env="CC_${target_under}"
     local cargo_home="${CARGO_HOME:-$HOME/.cargo}"
     local rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+    local cargo_real rustup_real repo_real
+    cargo_real=$(readlink -f "$cargo_home" 2>/dev/null || echo "$cargo_home")
+    rustup_real=$(readlink -f "$rustup_home" 2>/dev/null || echo "$rustup_home")
+    repo_real=$(readlink -f "$REPO_DIR" 2>/dev/null || echo "$REPO_DIR")
     local unwind_dir=""
-    local rustflags="-C target-feature=+crt-static --remap-path-prefix ${REPO_DIR}=. --remap-path-prefix ${cargo_home}=/cargo --remap-path-prefix ${rustup_home}=/rustup ${extra_flags}"
+    local rustflags="-C target-feature=+crt-static --remap-path-prefix ${REPO_DIR}=. --remap-path-prefix ${repo_real}=. --remap-path-prefix ${cargo_home}=/cargo --remap-path-prefix ${cargo_real}=/cargo --remap-path-prefix ${rustup_home}=/rustup --remap-path-prefix ${rustup_real}=/rustup ${extra_flags}"
 
     echo "=== Building ${name} (${target}) ==="
     mkdir -p "$OUT_DIR"
@@ -114,12 +118,14 @@ build_one() {
         fi
         ln -sf "$gcc_eh" "${unwind_dir}/libunwind.a"
         rustflags="${rustflags} -C link-self-contained=no -L native=${unwind_dir} -C link-arg=-lgcc"
+        # Do NOT put host paths (e.g. -ffile-prefix-map=$REPO_DIR) in CFLAGS:
+        # OpenSSL embeds the verbatim CFLAGS string into its cversion.c metadata.
         (
             cd "$REPO_DIR"
             env "${cc_env}=${cc}" \
                 "AR_${target_under}=${ar}" \
                 "RANLIB_${target_under}=${ranlib}" \
-                "CFLAGS_${target_under}=-march=mips32r2 -msoft-float -ffile-prefix-map=${REPO_DIR}=. -ffile-prefix-map=${cargo_home}=/cargo" \
+                "CFLAGS_${target_under}=-march=mips32r2 -msoft-float" \
                 "CARGO_TARGET_${target_env}_LINKER=${linker}" \
                 "RUSTFLAGS=${rustflags}" \
                 rustup run "$NIGHTLY_TOOLCHAIN" cargo build \
@@ -159,12 +165,15 @@ build_one() {
         readelf -h "$bin" | grep -E 'Class:|Data:|Machine:|Flags:|OS/ABI:'
     } > "$report"
 
-    # Reject accidental dynamic ELF dependencies or PT_INTERP.
-    if readelf -l "$bin" | grep -q 'INTERP'; then
+    # Reject accidental dynamic ELF dependencies or PT_INTERP (avoid grep -q SIGPIPE).
+    local phdrs dyn_sec
+    phdrs=$(readelf -l "$bin" 2>/dev/null || true)
+    if [[ "$phdrs" == *"INTERP"* ]]; then
         echo "ERROR: ${name} binary has PT_INTERP (not statically linked!)" >&2
         exit 1
     fi
-    if readelf -d "$bin" 2>/dev/null | grep -q 'NEEDED'; then
+    dyn_sec=$(readelf -d "$bin" 2>/dev/null || true)
+    if [[ "$dyn_sec" == *"NEEDED"* ]]; then
         echo "ERROR: ${name} binary has dynamic NEEDED libraries!" >&2
         exit 1
     fi
@@ -180,15 +189,21 @@ build_one() {
         grep -E 'ISA:|FP ABI:|Tag_GNU_MIPS_ABI_FP:' <<< "$mips_abi" >> "$report"
     fi
 
-    # Verify zero local repo path leaked into binary strings.
-    if strings "$bin" | grep -Fq "$REPO_DIR"; then
-        echo "ERROR: local workspace path leaked into ${bin}" >&2
-        exit 1
-    fi
-    if strings "$bin" | grep -Fq "$rustup_home"; then
-        echo "ERROR: local rustup path leaked into ${bin}" >&2
-        exit 1
-    fi
+    # Verify zero local workspace/cargo/rustup paths leaked into binary strings
+    # (write to temp file so grep -Fq never triggers SIGPIPE under pipefail).
+    local strings_file needle
+    strings_file=$(mktemp)
+    strings "$bin" > "$strings_file"
+    for needle in "$REPO_DIR" "$repo_real" "$cargo_home" "$cargo_real" "$rustup_home" "$rustup_real"; do
+        [ -n "$needle" ] || continue
+        if grep -Fq "$needle" "$strings_file"; then
+            echo "ERROR: local host path leaked into ${bin}: ${needle}" >&2
+            grep -Fm 3 "$needle" "$strings_file" >&2 || true
+            rm -f "$strings_file"
+            exit 1
+        fi
+    done
+    rm -f "$strings_file"
 
     # Smoke test: native or QEMU user-mode execution of --version & --check-config.
     local smoke_cmd=("$bin")
@@ -219,7 +234,7 @@ build_one() {
             "${smoke_cmd[@]}" >"$smoke_log" 2>&1 &
         local spid=$!
         local i
-        for i in $(seq 1 50); do
+        for i in $(seq 1 100); do
             [ -f "$ready_file" ] && break
             kill -0 "$spid" 2>/dev/null || break
             sleep 0.1
@@ -231,6 +246,8 @@ build_one() {
             rm -rf "$smoke_dir"
             exit 1
         fi
+        # Allow spawned signal-listener task to register SIGTERM handler before signaling.
+        sleep 0.2
         kill -TERM "$spid"
         wait "$spid"
         rm -rf "$smoke_dir"
