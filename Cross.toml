@@ -1,0 +1,39 @@
+# Cross-compilation configuration for `cross` (optional Docker-based builder).
+# Tier-2 musl targets (x86_64, aarch64, armv7, armv5te) build directly via
+# `scripts/build-release.sh` without Docker using rustup + cross-gcc.
+#
+# Tier-3 MIPS32 targets lack prebuilt `rust-std` and lack `ring` support:
+# build with nightly + `rust-src` and `--no-default-features --features vendored-tls`.
+# NOTE: MIPS32 builds are NOT marked verified until built and smoke-tested on target.
+
+[build.env]
+passthrough = ["RUSTFLAGS", "SOURCE_DATE_EPOCH", "QEMU_CPU"]
+
+[target.mipsel-unknown-linux-musl]
+image = "ghcr.io/cross-rs/mipsel-unknown-linux-musl:main"
+build-std = ["std", "panic_abort"]
+pre-build = [
+    "unwinder=$(mipsel-linux-muslsf-gcc -print-file-name=libgcc_eh.a) && test -f \"$unwinder\" && cp \"$unwinder\" \"$(dirname \"$unwinder\")/libunwind.a\"",
+]
+
+[target.mips-unknown-linux-musl]
+image = "ghcr.io/cross-rs/mips-unknown-linux-musl:main"
+build-std = ["std", "panic_abort"]
+pre-build = [
+    "unwinder=$(mips-linux-muslsf-gcc -print-file-name=libgcc_eh.a) && test -f \"$unwinder\" && cp \"$unwinder\" \"$(dirname \"$unwinder\")/libunwind.a\"",
+]
+
+[target.aarch64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-musl:main"
+
+[target.armv7-unknown-linux-musleabihf]
+image = "ghcr.io/cross-rs/armv7-unknown-linux-musleabihf:main"
+
+[target.armv7-unknown-linux-musleabi]
+image = "ghcr.io/cross-rs/armv7-unknown-linux-musleabi:main"
+
+[target.armv5te-unknown-linux-musleabi]
+image = "ghcr.io/cross-rs/armv5te-unknown-linux-musleabi:main"
+
+[target.x86_64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/x86_64-unknown-linux-musl:main"

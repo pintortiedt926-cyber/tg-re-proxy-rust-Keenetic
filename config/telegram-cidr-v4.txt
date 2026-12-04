@@ -1,0 +1,13 @@
+# Version: 2026-12-04
+# Source: https://core.telegram.org/resources/cidr.txt
+# Description: Official Telegram Messenger Inc. IPv4 CIDR ranges (AS62041 / AS44907 / AS59930 / AS62014).
+# Update procedure: review diff from https://core.telegram.org/resources/cidr.txt before replacing.
+91.105.192.0/23
+91.108.4.0/22
+91.108.8.0/22
+91.108.12.0/22
+91.108.16.0/22
+91.108.20.0/22
+91.108.56.0/22
+149.154.160.0/20
+185.76.151.0/24

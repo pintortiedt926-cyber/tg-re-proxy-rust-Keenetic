@@ -1,0 +1,78 @@
+[package]
+name = "tg-re-proxy-rs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Transparent secretless MTProto-to-WebSocket/H2 proxy in Safe Rust for KeeneticOS + Entware"
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[features]
+default = ["tls-rustls"]
+tls-rustls = [
+    "dep:rustls",
+    "dep:rustls-pemfile",
+    "dep:rustls-pki-types",
+    "dep:tokio-rustls",
+    "dep:webpki-roots",
+]
+# Alternative TLS backend for Tier-3 targets (e.g. MIPS32) where `ring` has no target support.
+tls-native = ["dep:native-tls", "dep:tokio-native-tls"]
+vendored-tls = ["tls-native", "native-tls/vendored"]
+
+[dependencies]
+aes = "0.8.4"
+base64 = "0.22"
+bytes = "1"
+ctr = "0.9.2"
+h2 = "0.4"
+http = "1"
+rand = "0.8"
+sha1 = "0.10"
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1", features = [
+    "rt",
+    "net",
+    "io-util",
+    "time",
+    "sync",
+    "signal",
+    "macros",
+] }
+
+# Default pure-Rust TLS stack (`ring` crypto provider).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-pemfile = { version = "2", optional = true }
+rustls-pki-types = { version = "1", optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+webpki-roots = { version = "0.26", optional = true }
+
+# Optional OpenSSL/native-tls stack (used for MIPS32 cross-builds).
+native-tls = { version = "0.2", features = ["alpn"], optional = true }
+tokio-native-tls = { version = "0.3", optional = true }
+
+[dev-dependencies]
+proptest = "1"
+rcgen = "0.13"
+
+# Measured on x86_64 Linux: opt-level = 3 beats opt-level = "z" by ~9x on the
+# monomorphized AES-256-CTR + MsgSplitter hot path while adding only ~380 KiB.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Optional flash-constrained build profile (`cargo build --profile minsize`).
+[profile.minsize]
+inherits = "release"
+opt-level = "z"
+
+[profile.minsize.package.aes]
+opt-level = 3
+[profile.minsize.package.ctr]
+opt-level = 3
+[profile.minsize.package.cipher]
+opt-level = 3

@@ -1,0 +1,36 @@
+# Build artifacts
+/target/
+/dist/
+*.ipk
+*.tar.gz
+*.sha256
+
+# Profiling outputs
+/pgo-data/
+*.profraw
+*.profdata
+*.trace
+*.pcap
+
+# Local configs, logs, dumps, secrets
+/config/tg-re-proxy-rs.env
+/config/*.local
+*.log
+*.pid
+*.key
+*.pem
+doctor-output*.txt
+running-config*
+
+# Python/test scratch
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# OS/Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

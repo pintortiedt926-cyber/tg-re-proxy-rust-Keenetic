@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux verification tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq iptables nftables shellcheck pkg-config libssl-dev python3-cryptography
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (-D warnings)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit, property, privacy, and wire tests
+        run: cargo test --locked --all-targets
+      - name: Doc tests
+        run: cargo test --locked --doc
+      - name: Verify optional native-tls (OpenSSL) backend
+        run: cargo check --locked --no-default-features --features tls-native --bin tg-re-proxy-rs
+      - name: Shell syntax & ShellCheck
+        run: |
+          for f in scripts/*.sh etc/init.d/S98tg-re-proxy-rs etc/ndm/netfilter.d/110-tg-re-proxy-rs.sh; do
+            sh -n "$f"
+          done
+          shellcheck -s sh -e SC2086,SC3043 \
+            scripts/doctor.sh scripts/firewall.sh scripts/install.sh \
+            scripts/uninstall.sh scripts/test-firewall-probe.sh \
+            etc/init.d/S98tg-re-proxy-rs etc/ndm/netfilter.d/110-tg-re-proxy-rs.sh
+      - name: Release build & isolated netns / lifecycle tests
+        run: |
+          cargo build --locked --release --bin tg-re-proxy-rs
+          sudo bash scripts/test-netns.sh target/release/tg-re-proxy-rs
+          sudo bash scripts/test-lifecycle.sh target/release/tg-re-proxy-rs
+
+  cross-musl:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+            pkgs: musl-tools
+          - arch: aarch64
+            target: aarch64-unknown-linux-musl
+            pkgs: gcc-aarch64-linux-gnu qemu-user-static
+          - arch: armv7hf
+            target: armv7-unknown-linux-musleabihf
+            pkgs: gcc-arm-linux-gnueabihf qemu-user-static
+          - arch: armv7sf
+            target: armv7-unknown-linux-musleabi
+            pkgs: gcc-arm-linux-gnueabi qemu-user-static
+          - arch: armv5te
+            target: armv5te-unknown-linux-musleabi
+            pkgs: gcc-arm-linux-gnueabi qemu-user-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross-compiler & QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ${{ matrix.pkgs }} file binutils
+      - name: Build static musl binary, check ELF/ABI, and smoke test
+        run: CARGO_TARGET_DIR=target bash scripts/build-release.sh ${{ matrix.arch }}

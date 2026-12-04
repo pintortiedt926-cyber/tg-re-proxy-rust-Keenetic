@@ -1,0 +1,315 @@
+#!/bin/sh
+# Entware init script for tg-re-proxy-rs (KeeneticOS / Linux, POSIX sh / BusyBox ash).
+#
+# Startup order:  check-config -> start listener -> wait readiness -> install redirect -> watchdog
+# Shutdown order: stop watchdog -> remove redirect -> SIGTERM listener -> cleanup pid/ready files
+# Fail-open:      if watchdog exhausts restart budget, removes ONLY our own redirect rules.
+#
+# All paths can be overridden via environment variables for isolated local testing.
+
+set -u
+
+PREFIX="${PREFIX:-/opt}"
+PATH="${PREFIX}/sbin:${PREFIX}/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
+
+NAME="tg-re-proxy-rs"
+BIN="${BIN:-${PREFIX}/bin/${NAME}}"
+CONF_DIR="${CONF_DIR:-${PREFIX}/etc/${NAME}}"
+CONF_FILE="${CONF_FILE:-${CONF_DIR}/config.env}"
+FW_SCRIPT="${FW_SCRIPT:-${CONF_DIR}/firewall.sh}"
+DOCTOR_SCRIPT="${DOCTOR_SCRIPT:-${CONF_DIR}/doctor.sh}"
+RUN_DIR="${RUN_DIR:-${PREFIX}/var/run}"
+PIDFILE="${PIDFILE:-${RUN_DIR}/${NAME}.pid}"
+WD_PIDFILE="${WD_PIDFILE:-${RUN_DIR}/${NAME}-watchdog.pid}"
+READY_FILE="${READY_FILE:-${RUN_DIR}/${NAME}.ready}"
+LOGFILE="${LOGFILE:-/tmp/${NAME}.log}"
+MAX_LOG_BYTES="${MAX_LOG_BYTES:-65536}"
+READY_WAIT_TENTHS="${READY_WAIT_TENTHS:-50}"
+
+RUN_AS_USER=""
+WATCHDOG_ENABLED=1
+WATCHDOG_INTERVAL_SECS=15
+WATCHDOG_MAX_RESTARTS=3
+WATCHDOG_WINDOW_SECS=300
+
+umask 077
+
+if [ -z "${SSL_CERT_FILE:-}" ] && [ -f "${PREFIX}/etc/ssl/certs/ca-certificates.crt" ]; then
+    SSL_CERT_FILE="${PREFIX}/etc/ssl/certs/ca-certificates.crt"
+    export SSL_CERT_FILE
+fi
+
+load_service_vars() {
+    [ -r "$CONF_FILE" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            ''|'#'*) continue ;;
+        esac
+        key=$(printf '%s' "$line" | sed 's/^[[:space:]]*export[[:space:]]\+//;s/=.*//;s/^[[:space:]]*//;s/[[:space:]]*$//')
+        val=$(printf '%s' "$line" | sed 's/^[^=]*=//;s/^[[:space:]]*//;s/[[:space:]]*$//')
+        case "$val" in
+            \"*\") val=${val#\"}; val=${val%\"} ;;
+            \'*\') val=${val#\'}; val=${val%\'} ;;
+        esac
+        case "$key" in
+            RUN_AS_USER) RUN_AS_USER="$val" ;;
+            WATCHDOG_ENABLED) WATCHDOG_ENABLED="$val" ;;
+            WATCHDOG_INTERVAL_SECS) WATCHDOG_INTERVAL_SECS="$val" ;;
+            WATCHDOG_MAX_RESTARTS) WATCHDOG_MAX_RESTARTS="$val" ;;
+            WATCHDOG_WINDOW_SECS) WATCHDOG_WINDOW_SECS="$val" ;;
+        esac
+    done < "$CONF_FILE"
+}
+
+trim_log() {
+    if [ -f "$LOGFILE" ]; then
+        sz=$(wc -c < "$LOGFILE" 2>/dev/null || echo 0)
+        case "$sz" in
+            ''|*[!0-9]*) sz=0 ;;
+        esac
+        if [ "$sz" -gt "$MAX_LOG_BYTES" ]; then
+            tail -c "$((MAX_LOG_BYTES / 2))" "$LOGFILE" > "${LOGFILE}.tmp" 2>/dev/null && mv -f "${LOGFILE}.tmp" "$LOGFILE" || : > "$LOGFILE"
+        fi
+    fi
+}
+
+log_msg() {
+    trim_log
+    printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '-')" "$1" >> "$LOGFILE" 2>/dev/null || true
+}
+
+read_pid() {
+    pf="$1"
+    [ -f "$pf" ] || return 1
+    p=$(cat "$pf" 2>/dev/null || echo "")
+    case "$p" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$p" -gt 1 ] || return 1
+    printf '%s\n' "$p"
+}
+
+is_running() {
+    pid=$(read_pid "$PIDFILE") || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    if [ -r "/proc/${pid}/cmdline" ]; then
+        argv0=$(tr '\0' '\n' 2>/dev/null < "/proc/${pid}/cmdline" | head -n 1)
+        if [ "$argv0" = "$BIN" ]; then
+            return 0
+        fi
+    fi
+    if [ -e "/proc/${pid}/exe" ]; then
+        exe=$(readlink "/proc/${pid}/exe" 2>/dev/null || echo "")
+        if [ "$exe" = "$BIN" ] || [ "$exe" = "${BIN} (deleted)" ]; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+is_wd_running() {
+    wpid=$(read_pid "$WD_PIDFILE") || return 1
+    kill -0 "$wpid" 2>/dev/null || return 1
+    if [ -r "/proc/${wpid}/cmdline" ]; then
+        if tr '\0' ' ' 2>/dev/null < "/proc/${wpid}/cmdline" | grep -q "_watchdog"; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+spawn_proxy() {
+    mkdir -p "$RUN_DIR"
+    rm -f "$READY_FILE" "$PIDFILE"
+    trim_log
+    if [ -n "$RUN_AS_USER" ] && [ "$(id -u)" -eq 0 ]; then
+        if command -v su >/dev/null 2>&1; then
+            TG_RE_PROXY_READY_FILE="$READY_FILE" su -s /bin/sh "$RUN_AS_USER" -c "\"$BIN\" --config \"$CONF_FILE\"" >> "$LOGFILE" 2>&1 </dev/null &
+        else
+            log_msg "RUN_AS_USER requested but 'su' unavailable; aborting start."
+            return 1
+        fi
+    else
+        TG_RE_PROXY_READY_FILE="$READY_FILE" "$BIN" --config "$CONF_FILE" >> "$LOGFILE" 2>&1 </dev/null &
+    fi
+    printf '%s\n' "$!" > "$PIDFILE"
+
+    i=0
+    while [ "$i" -lt "$READY_WAIT_TENTHS" ]; do
+        if [ -f "$READY_FILE" ] && is_running; then
+            return 0
+        fi
+        if ! is_running; then
+            rm -f "$PIDFILE" "$READY_FILE"
+            return 1
+        fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    stop_proxy_only
+    return 1
+}
+
+stop_proxy_only() {
+    if pid=$(read_pid "$PIDFILE") && is_running; then
+        kill -TERM "$pid" 2>/dev/null || true
+        count=0
+        while is_running && [ "$count" -lt 10 ]; do
+            sleep 1
+            count=$((count + 1))
+        done
+        if is_running; then
+            kill -KILL "$pid" 2>/dev/null || true
+        fi
+    fi
+    rm -f "$PIDFILE" "$READY_FILE"
+}
+
+stop_watchdog() {
+    if wpid=$(read_pid "$WD_PIDFILE") && is_wd_running; then
+        kill -TERM "$wpid" 2>/dev/null || true
+        sleep 1
+        if is_wd_running; then
+            kill -KILL "$wpid" 2>/dev/null || true
+        fi
+    fi
+    rm -f "$WD_PIDFILE"
+}
+
+start_watchdog() {
+    [ "$WATCHDOG_ENABLED" = "1" ] || return 0
+    is_wd_running && return 0
+    "$0" _watchdog >/dev/null 2>&1 </dev/null &
+    printf '%s\n' "$!" > "$WD_PIDFILE"
+}
+
+run_watchdog_loop() {
+    load_service_vars
+    restarts=0
+    win_start=$(date +%s 2>/dev/null || echo 0)
+    trap 'exit 0' TERM INT
+    while true; do
+        sleep "$WATCHDOG_INTERVAL_SECS" || exit 0
+        [ -f "$WD_PIDFILE" ] || exit 0
+        if is_running; then
+            continue
+        fi
+        now=$(date +%s 2>/dev/null || echo 0)
+        if [ $((now - win_start)) -ge "$WATCHDOG_WINDOW_SECS" ]; then
+            restarts=0
+            win_start="$now"
+        fi
+        restarts=$((restarts + 1))
+        if [ "$restarts" -gt "$WATCHDOG_MAX_RESTARTS" ]; then
+            log_msg "Proxy crashed repeatedly (${WATCHDOG_MAX_RESTARTS}/${WATCHDOG_WINDOW_SECS}s). Removing own redirect rules (fail-open)."
+            PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" stop >/dev/null 2>&1 || true
+            rm -f "$PIDFILE" "$READY_FILE" "$WD_PIDFILE"
+            exit 1
+        fi
+        log_msg "Proxy exited unexpectedly; restarting (${restarts}/${WATCHDOG_MAX_RESTARTS})."
+        if spawn_proxy; then
+            PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" start >/dev/null 2>&1 || true
+        else
+            log_msg "Restart attempt ${restarts} failed."
+        fi
+    done
+}
+
+check_config() {
+    [ -x "$BIN" ] || { echo "Missing executable ${BIN}" >&2; return 1; }
+    [ -r "$CONF_FILE" ] || { echo "Missing config ${CONF_FILE}" >&2; return 1; }
+    "$BIN" --config "$CONF_FILE" --check-config || return 1
+    if [ -r "$FW_SCRIPT" ]; then
+        PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" check || return 1
+    fi
+}
+
+do_start() {
+    load_service_vars
+    if is_running; then
+        # Idempotent: ensure firewall rules are also applied.
+        if [ -r "$FW_SCRIPT" ]; then
+            PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" start || return 1
+        fi
+        start_watchdog
+        echo "${NAME} already running (PID $(cat "$PIDFILE"))"
+        return 0
+    fi
+    check_config || return 1
+    if ! spawn_proxy; then
+        echo "${NAME} failed to become ready; see ${LOGFILE}" >&2
+        return 1
+    fi
+    if [ -r "$FW_SCRIPT" ]; then
+        if ! PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" start; then
+            echo "Firewall setup failed; stopping ${NAME} (fail-open)." >&2
+            stop_proxy_only
+            return 1
+        fi
+    fi
+    start_watchdog
+    log_msg "Service started."
+    echo "${NAME} started (PID $(cat "$PIDFILE"))"
+}
+
+do_stop() {
+    stop_watchdog
+    # Remove redirect rules FIRST so LAN clients never connect to a closing port.
+    if [ -r "$FW_SCRIPT" ]; then
+        PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" stop || true
+    fi
+    stop_proxy_only
+    log_msg "Service stopped."
+    echo "${NAME} stopped"
+}
+
+do_status() {
+    rc=0
+    if is_running; then
+        echo "${NAME}: running (PID $(cat "$PIDFILE"))"
+    else
+        echo "${NAME}: stopped"
+        rc=1
+    fi
+    if is_wd_running; then
+        echo "watchdog: running (PID $(cat "$WD_PIDFILE"))"
+    else
+        echo "watchdog: stopped"
+    fi
+    if [ -r "$FW_SCRIPT" ]; then
+        PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" status || rc=1
+    fi
+    return "$rc"
+}
+
+case "${1:-}" in
+    start) do_start ;;
+    stop) do_stop ;;
+    restart) do_stop && do_start ;;
+    status) do_status ;;
+    check-config) check_config ;;
+    doctor)
+        if [ -r "$DOCTOR_SCRIPT" ]; then
+            PREFIX="$PREFIX" sh "$DOCTOR_SCRIPT"
+        else
+            echo "Missing ${DOCTOR_SCRIPT}" >&2
+            exit 1
+        fi
+        ;;
+    firewall-iptables)
+        is_running || exit 0
+        PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" reload-v4
+        ;;
+    firewall-ip6tables)
+        is_running || exit 0
+        PREFIX="$PREFIX" CONF_DIR="$CONF_DIR" CONF_FILE="$CONF_FILE" sh "$FW_SCRIPT" reload-v6
+        ;;
+    _watchdog)
+        run_watchdog_loop
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status|check-config|doctor}" >&2
+        exit 2
+        ;;
+esac
